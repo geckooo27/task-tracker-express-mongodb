@@ -1,94 +1,103 @@
+require("dotenv").config();
 const express = require("express");
 const path = require("path");
+const connectDB = require("./db");
+const User = require("./models/users");
+const Task = require("./models/task");
+
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
-const users = [
-  { username: "admin", password: "admin", role: "admin" },
-  { username: "user", password: "user", role: "user" },
-];
+// Connect DB
+connectDB();
 
-let tasks = [];
-let taskId = 1;
-
-// Login
-app.post("/login", (req, res) => {
-  const { username, password } = req.body;
-  const user = users.find(
-    (u) => u.username === username && u.password === password
-  );
-  if (!user) return res.status(401).json({ error: "Invalid credentials" });
-  res.json({ username: user.username, role: user.role });
-});
-
-// Get tasks (NOW handles filter + search properly)
-app.get("/tasks", (req, res) => {
-  const { status, search } = req.query;
-  let result = tasks;
-
-  if (status && status !== "all") {
-    result = result.filter((t) => t.status === status);
+// ✅ Login
+app.post("/login", async (req, res) => {
+  try {
+    const { username, password } = req.body;
+    const user = await User.findOne({ username, password }).lean();
+    if (!user) return res.status(401).json({ error: "Invalid credentials" });
+    res.json({ username: user.username, role: user.role });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-  if (search && search.trim() !== "") {
-    result = result.filter(
-      (t) =>
-        t.title.toLowerCase().includes(search.toLowerCase()) ||
-        t.description.toLowerCase().includes(search.toLowerCase())
-    );
+});
+
+// ✅ Get tasks (filter + search)
+app.get("/tasks", async (req, res) => {
+  try {
+    const { status, search } = req.query;
+    let filter = {};
+
+    if (status && status !== "all") {
+      filter.status = status;
+    }
+    if (search && search.trim() !== "") {
+      filter.$or = [
+        { title: new RegExp(search, "i") },
+        { description: new RegExp(search, "i") },
+      ];
+    }
+
+    const tasks = await Task.find(filter).lean();
+    res.json(tasks);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-
-  res.json(result);
 });
 
-// Create task (Admin -> assigned to ALL users by default)
-app.post("/tasks", (req, res) => {
-  const { title, description } = req.body;
-  if (!title) return res.status(400).json({ error: "Title is required" });
+// ✅ Create task
+app.post("/tasks", async (req, res) => {
+  try {
+    const { title, description } = req.body;
+    if (!title) return res.status(400).json({ error: "Title is required" });
 
-  const newTask = {
-    id: taskId++,
-    title,
-    description: description || "",
-    assignedTo: "all",
-    status: "pending",
-  };
-  tasks.push(newTask);
-  res.status(201).json(newTask);
-});
+    const newTask = await Task.create({
+      title,
+      description,
+      assignedTo: "all",
+    });
 
-// Update task
-app.put("/tasks/:id", (req, res) => {
-  const { id } = req.params;
-  const { title, description, status } = req.body;
-
-  const task = tasks.find((t) => t.id === parseInt(id));
-  if (!task) return res.status(404).json({ error: "Task not found" });
-
-  if (title) task.title = title;
-  if (description) task.description = description;
-
-  // status flow: pending -> in-progress -> complete
-  if (status && ["pending", "in-progress", "complete"].includes(status)) {
-    task.status = status;
+    res.status(201).json(newTask);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-
-  res.json(task);
 });
 
+// ✅ Update task
+app.put("/tasks/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { title, description, status } = req.body;
 
-// Delete task
-app.delete("/tasks/:id", (req, res) => {
-  const { id } = req.params;
-  const index = tasks.findIndex((t) => t.id === parseInt(id));
-  if (index === -1) return res.status(404).json({ error: "Task not found" });
+    const updatedTask = await Task.findByIdAndUpdate(
+      id,
+      { title, description, status },
+      { new: true, runValidators: true }
+    ).lean();
 
-  const deletedTask = tasks.splice(index, 1);
-  res.json(deletedTask[0]);
+    if (!updatedTask) return res.status(404).json({ error: "Task not found" });
+    res.json(updatedTask);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ✅ Delete task
+app.delete("/tasks/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const deletedTask = await Task.findByIdAndDelete(id).lean();
+    if (!deletedTask) return res.status(404).json({ error: "Task not found" });
+    res.json(deletedTask);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 app.listen(PORT, () =>
-  console.log(`✅ Server running at http://localhost:${PORT}`)
+  console.log(`🚀 Server running at http://localhost:${PORT}`)
 );
